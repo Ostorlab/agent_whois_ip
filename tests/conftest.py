@@ -1,5 +1,6 @@
 """Pytest fixture for the WhoisIP agent."""
 
+import ipaddress
 import json
 import pathlib
 from typing import Any
@@ -156,12 +157,16 @@ def redis_set_mock(
 
 @pytest.fixture
 def asn_lookup_mock(mocker: plugin.MockerFixture) -> mock.MagicMock:
-    """Mocks the ASN lookup, the asn_cidr is the /32 (/128) of the IP to tell IPs apart."""
+    """Mocks the ASN lookup, the asn_cidr is the /20 (/32) routed prefix of the IP."""
 
     def _get_asn_record(host: str) -> dict[str, Any]:
+        if ":" in host:
+            asn_cidr = ipaddress.ip_network(f"{host}/32", strict=False)
+        else:
+            asn_cidr = ipaddress.ip_network(f"{host}/20", strict=False)
         return {
             "asn": "13335",
-            "asn_cidr": f"{host}/32" if ":" not in host else f"{host}/128",
+            "asn_cidr": str(asn_cidr),
             "asn_country_code": "US",
             "asn_date": "2010-07-14",
             "asn_description": "CLOUDFLARENET, US",

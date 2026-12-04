@@ -117,8 +117,10 @@ def _covers_network(
     )
 
 
-def _prepare_stored_rdap_record(rdap_record: dict[str, Any]) -> dict[str, Any]:
-    """The network and entity fields of the RDAP record that the whois message uses."""
+def _prepare_stored_rdap_record(
+    rdap_record: dict[str, Any], asn_cidr: str
+) -> dict[str, Any]:
+    """The routed prefix of the IP plus the RDAP network and entity fields the whois message uses."""
     network = rdap_record.get("network", {})
     objects = {}
     for handle, entity in rdap_record.get("objects", {}).items():
@@ -127,6 +129,7 @@ def _prepare_stored_rdap_record(rdap_record: dict[str, Any]) -> dict[str, Any]:
             contact = {field: contact.get(field) for field in STORED_CONTACT_FIELDS}
         objects[handle] = {"handle": entity.get("handle"), "contact": contact}
     return {
+        "asn_cidr": asn_cidr,
         "network": {field: network.get(field) for field in STORED_NETWORK_FIELDS},
         "objects": objects,
     }
@@ -297,19 +300,32 @@ class WhoisIPAgent(agent.Agent, persist_mixin.AgentPersistMixin):
             return _get_whois_record(host)
 
         asn_record = _get_asn_record(host)
+        asn_cidr = asn_record.get("asn_cidr")
         network = _get_reuse_network(ip)
         key = f"{RDAP_RECORD_STORAGE_NAME}:{network}"
-        rdap_record = self._get_stored_rdap_record(key)
-        if rdap_record is not None:
+        stored_rdap_record = self._get_stored_rdap_record(key)
+        # A different routed prefix may belong to another holder inside the same /24 (/48).
+        if (
+            stored_rdap_record is not None
+            and asn_cidr is not None
+            and stored_rdap_record.get("asn_cidr") == asn_cidr
+        ):
             logger.info("reusing the RDAP record of %s for %s", network, host)
-            return {**asn_record, **rdap_record}
+            return {
+                **asn_record,
+                "network": stored_rdap_record["network"],
+                "objects": stored_rdap_record["objects"],
+            }
 
         rdap_record = _get_rdap_record(host, asn_record)
         # A smaller registry network is a sub-block (e.g. reassigned to a customer) that its neighbours do not share.
-        if _covers_network(rdap_record.get("network"), network) is True:
+        if (
+            asn_cidr is not None
+            and _covers_network(rdap_record.get("network"), network) is True
+        ):
             self._redis_client.set(
                 key,
-                json.dumps(_prepare_stored_rdap_record(rdap_record)),
+                json.dumps(_prepare_stored_rdap_record(rdap_record, asn_cidr)),
                 ex=RDAP_RECORD_TTL_SECONDS,
             )
         return {**asn_record, **rdap_record}

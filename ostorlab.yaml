@@ -95,5 +95,5 @@ args:
     description: "Regular expression to define domain scanning scope."
   - name: "reuse_rdap_record_within_network"
     type: "boolean"
-    description: "Reuse the registry (RDAP) network record of an IP for the other IPs of its /24 (IPv4) or /48 (IPv6) for 7 days. The ASN fields are still looked up per IP, and a registry network smaller than the /24 (/48) is never reused."
+    description: "Reuse the registry (RDAP) network record of an IP for the other IPs of its /24 (IPv4) or /48 (IPv6) that have the same routed prefix (asn_cidr), for 7 days. The ASN fields are still looked up per IP, and a registry network smaller than the /24 (/48) is never reused. A customer sub-block routed inside the ISP's own prefix can still get the ISP record until the record expires."
     value: false
