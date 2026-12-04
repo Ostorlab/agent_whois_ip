@@ -207,8 +207,8 @@ class WhoisIPAgent(agent.Agent, persist_mixin.AgentPersistMixin):
                         "some data not found when agent_whois_ip_asset try to process IP "
                     )
             else:
-                logger.info("target %s was processed before, exiting", host)
-                return
+                logger.info("target %s was processed before, skipping", host)
+                continue
 
     def _process_ip(self, message: m.Message, host: str) -> None:
         mask = message.data.get("mask")

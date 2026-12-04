@@ -628,6 +628,27 @@ def testAgentWhoisIP_whenReuseOff_queriesRdapForEveryIP(
     assert len(agent_mock) == 2
 
 
+def testAgentWhoisIP_whenFirstIPOfDnsRecordProcessedBefore_looksUpTheNextIP(
+    test_agent: whois_ip_agent.WhoisIPAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+) -> None:
+    """An IP processed before is skipped and the record's next IP is still looked up."""
+    whois_lookup_mock = mocker.patch(
+        "agent.whois_ip_agent._get_whois_record",
+        return_value={"network": {"cidr": "172.64.0.0/13"}, "objects": {}},
+    )
+    test_agent.set_add("agent_whois_ip_asset", "172.64.148.10")
+
+    test_agent.process(_dns_record_message("172.64.148.10", "172.64.148.20"))
+
+    assert whois_lookup_mock.call_count == 1
+    assert whois_lookup_mock.call_args.args[0] == "172.64.148.20"
+    assert len(agent_mock) == 1
+    assert agent_mock[0].data["host"] == "172.64.148.20"
+
+
 def testAgentWhoisIP_whenReuseOnAndStoredRecordIsCorrupt_queriesRdap(
     whois_ip_agent_with_rdap_reuse: whois_ip_agent.WhoisIPAgent,
     agent_mock: list[message.Message],
