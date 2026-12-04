@@ -1,5 +1,6 @@
 """Unittests for WhoisIP agent."""
 
+import json
 from typing import Any
 from unittest import mock
 
@@ -479,3 +480,283 @@ def testAgentWhoisIP_whenRdapLookupFailedBefore_looksUpTheAsnAgain(
 
     assert len(agent_mock) == 1
     assert agent_mock[0].selector == "v3.asset.asn.whois"
+
+
+def _dns_record_message(*values: str) -> message.Message:
+    return message.Message.from_data(
+        "v3.asset.domain_name.dns_record",
+        data={"name": "ostorlab.co", "record": "resolver", "values": list(values)},
+    )
+
+
+def testAgentWhoisIP_whenReuseOnAndSecondIPInSameNetwork_reusesRdapRecord(
+    whois_ip_agent_with_rdap_reuse: whois_ip_agent.WhoisIPAgent,
+    agent_mock: list[message.Message],
+    redis_set_mock: mock.MagicMock,
+    asn_lookup_mock: mock.MagicMock,
+    rdap_lookup_mock: mock.MagicMock,
+) -> None:
+    """The second IP of a /24 with the same routed prefix gets the stored network and entities."""
+    whois_ip_agent_with_rdap_reuse.process(
+        _dns_record_message("172.64.148.10", "172.64.148.20")
+    )
+
+    assert asn_lookup_mock.call_count == 2
+    assert rdap_lookup_mock.call_count == 1
+    assert len(agent_mock) == 2
+    assert agent_mock[1].data == {
+        "host": "172.64.148.20",
+        "mask": "32",
+        "version": 4,
+        "asn_cidr": "172.64.144.0/20",
+        "asn_country_code": "US",
+        "asn_date": "2010-07-14",
+        "asn_description": "CLOUDFLARENET, US",
+        "asn_number": 13335,
+        "asn_registry": "arin",
+        "network": {
+            "cidr": "172.64.0.0/13",
+            "handle": "NET-172.64.0.0/13",
+            "name": "CLOUDFLARENET",
+            "parent_handle": "NET-172-0-0-0-0",
+        },
+        "entities": [
+            {
+                "name": "CLOUD14",
+                "contact": {
+                    "name": "Cloudflare, Inc.",
+                    "kind": "org",
+                    "address": "101 Townsend Street\nSan Francisco\nCA\n94107\nUnited States",
+                },
+            }
+        ],
+    }
+    assert agent_mock[0].data["network"] == agent_mock[1].data["network"]
+    assert agent_mock[0].data["entities"] == agent_mock[1].data["entities"]
+    assert agent_mock[0].data["host"] == "172.64.148.10"
+
+
+def testAgentWhoisIP_whenReuseOnAndSameNetworkButOtherRoutedPrefix_queriesRdap(
+    whois_ip_agent_with_rdap_reuse: whois_ip_agent.WhoisIPAgent,
+    agent_mock: list[message.Message],
+    redis_set_mock: mock.MagicMock,
+    rdap_lookup_mock: mock.MagicMock,
+    mocker: plugin.MockerFixture,
+) -> None:
+    """An IP of the same /24 routed in another prefix makes its own RDAP query."""
+    asn_cidrs = {
+        "172.64.148.10": "172.64.144.0/20",
+        "172.64.148.20": "172.64.148.16/29",
+    }
+    mocker.patch(
+        "agent.whois_ip_agent._get_asn_record",
+        side_effect=lambda host: {"asn": "13335", "asn_cidr": asn_cidrs[host]},
+    )
+
+    whois_ip_agent_with_rdap_reuse.process(
+        _dns_record_message("172.64.148.10", "172.64.148.20")
+    )
+
+    assert rdap_lookup_mock.call_count == 2
+    assert len(agent_mock) == 2
+    assert agent_mock[1].data["asn_cidr"] == "172.64.148.16/29"
+
+
+def testAgentWhoisIP_whenEntityHasNoContact_storesEmptyContact() -> None:
+    """An entity without contact is stored with an empty contact."""
+    stored_record = whois_ip_agent._prepare_stored_rdap_record(
+        {
+            "network": {"cidr": "172.64.0.0/13"},
+            "objects": {"NOC": {"handle": "NOC", "contact": None}},
+        },
+        "172.64.144.0/20",
+    )
+
+    assert stored_record["objects"] == {"NOC": {"handle": "NOC", "contact": {}}}
+
+
+def testAgentWhoisIP_whenReuseOnAndStoredEntityContactIsNone_reusesRecordWithoutCrash(
+    whois_ip_agent_with_rdap_reuse: whois_ip_agent.WhoisIPAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    redis_set_mock: mock.MagicMock,
+    asn_lookup_mock: mock.MagicMock,
+    rdap_lookup_mock: mock.MagicMock,
+) -> None:
+    """Stored entities with a None or empty contact are reused without crashing."""
+    agent_persist_mock["agent_whois_ip_rdap:172.64.148.0/24"] = json.dumps(
+        {
+            "asn_cidr": "172.64.144.0/20",
+            "network": {"cidr": "172.64.0.0/13"},
+            "objects": {
+                "NOC": {"handle": "NOC", "contact": None},
+                "ABUSE": {"handle": "ABUSE", "contact": {}},
+            },
+        }
+    ).encode()
+
+    whois_ip_agent_with_rdap_reuse.process(_dns_record_message("172.64.148.10"))
+
+    assert rdap_lookup_mock.call_count == 0
+    assert len(agent_mock) == 1
+    assert [entity["name"] for entity in agent_mock[0].data["entities"]] == [
+        "NOC",
+        "ABUSE",
+    ]
+
+
+def testAgentWhoisIP_whenReuseOnAndStoredRecordHasNoRoutedPrefix_queriesRdap(
+    whois_ip_agent_with_rdap_reuse: whois_ip_agent.WhoisIPAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    redis_set_mock: mock.MagicMock,
+    asn_lookup_mock: mock.MagicMock,
+    rdap_lookup_mock: mock.MagicMock,
+) -> None:
+    """A stored record without asn_cidr is not reused and is replaced by a fresh query."""
+    agent_persist_mock["agent_whois_ip_rdap:172.64.148.0/24"] = json.dumps(
+        {"network": {"cidr": "172.64.0.0/13"}, "objects": {}}
+    ).encode()
+
+    whois_ip_agent_with_rdap_reuse.process(_dns_record_message("172.64.148.10"))
+
+    assert rdap_lookup_mock.call_count == 1
+    assert redis_set_mock.call_count == 1
+    stored_record = json.loads(
+        agent_persist_mock["agent_whois_ip_rdap:172.64.148.0/24"]
+    )
+    assert stored_record["asn_cidr"] == "172.64.144.0/20"
+    assert len(agent_mock) == 1
+
+
+def testAgentWhoisIP_whenReuseOnAndIPInAnotherNetwork_queriesRdap(
+    whois_ip_agent_with_rdap_reuse: whois_ip_agent.WhoisIPAgent,
+    agent_mock: list[message.Message],
+    redis_set_mock: mock.MagicMock,
+    asn_lookup_mock: mock.MagicMock,
+    rdap_lookup_mock: mock.MagicMock,
+) -> None:
+    """An IP of another /24 makes its own RDAP query."""
+    whois_ip_agent_with_rdap_reuse.process(
+        _dns_record_message("172.64.148.10", "172.64.149.10")
+    )
+
+    assert rdap_lookup_mock.call_count == 2
+    assert len(agent_mock) == 2
+
+
+def testAgentWhoisIP_whenReuseOnAndRegistryNetworkSmallerThan24_doesNotStoreRecord(
+    whois_ip_agent_with_rdap_reuse: whois_ip_agent.WhoisIPAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    redis_set_mock: mock.MagicMock,
+    asn_lookup_mock: mock.MagicMock,
+    rdap_lookup_mock_sub_block: mock.MagicMock,
+) -> None:
+    """A registry network smaller than the /24 is never reused for the neighbours."""
+    whois_ip_agent_with_rdap_reuse.process(
+        _dns_record_message("203.0.113.9", "203.0.113.200")
+    )
+
+    assert rdap_lookup_mock_sub_block.call_count == 2
+    assert redis_set_mock.call_count == 0
+    assert "agent_whois_ip_rdap:203.0.113.0/24" not in agent_persist_mock
+    assert len(agent_mock) == 2
+
+
+def testAgentWhoisIP_whenReuseOnAndIPv6_reusesRdapRecordWithin48(
+    whois_ip_agent_with_rdap_reuse: whois_ip_agent.WhoisIPAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    redis_set_mock: mock.MagicMock,
+    asn_lookup_mock: mock.MagicMock,
+    rdap_lookup_mock_ipv6: mock.MagicMock,
+) -> None:
+    """IPv6 addresses reuse the RDAP record within their /48."""
+    whois_ip_agent_with_rdap_reuse.process(
+        _dns_record_message("2606:4700:10::1", "2606:4700:10:1::1", "2606:4700:11::1")
+    )
+
+    assert rdap_lookup_mock_ipv6.call_count == 2
+    assert "agent_whois_ip_rdap:2606:4700:10::/48" in agent_persist_mock
+    assert "agent_whois_ip_rdap:2606:4700:11::/48" in agent_persist_mock
+    assert len(agent_mock) == 3
+    assert agent_mock[1].selector == "v3.asset.ip.v6.whois"
+    assert agent_mock[1].data["network"]["cidr"] == "2606:4700::/32"
+
+
+def testAgentWhoisIP_whenReuseOnAndRecordStored_setsSevenDaysExpiry(
+    whois_ip_agent_with_rdap_reuse: whois_ip_agent.WhoisIPAgent,
+    agent_mock: list[message.Message],
+    redis_set_mock: mock.MagicMock,
+    asn_lookup_mock: mock.MagicMock,
+    rdap_lookup_mock: mock.MagicMock,
+) -> None:
+    """The stored record expires after 7 days."""
+    whois_ip_agent_with_rdap_reuse.process(_dns_record_message("172.64.148.10"))
+
+    redis_set_mock.assert_called_once_with(
+        "agent_whois_ip_rdap:172.64.148.0/24", mock.ANY, ex=7 * 24 * 60 * 60
+    )
+
+
+def testAgentWhoisIP_whenReuseOff_queriesRdapForEveryIP(
+    test_agent: whois_ip_agent.WhoisIPAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+    rdap_lookup_mock: mock.MagicMock,
+) -> None:
+    """Without the argument, every IP gets a full RDAP lookup and nothing is stored."""
+    whois_lookup_mock = mocker.patch(
+        "agent.whois_ip_agent._get_whois_record",
+        return_value={"network": {"cidr": "172.64.0.0/13"}, "objects": {}},
+    )
+    redis_set_mock = mocker.patch.object(test_agent._redis_client, "set")
+
+    test_agent.process(_dns_record_message("172.64.148.10", "172.64.148.20"))
+
+    assert whois_lookup_mock.call_count == 2
+    assert rdap_lookup_mock.call_count == 0
+    assert redis_set_mock.call_count == 0
+    assert len(agent_mock) == 2
+
+
+def testAgentWhoisIP_whenFirstIPOfDnsRecordProcessedBefore_looksUpTheNextIP(
+    test_agent: whois_ip_agent.WhoisIPAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+) -> None:
+    """An IP processed before is skipped and the record's next IP is still looked up."""
+    whois_lookup_mock = mocker.patch(
+        "agent.whois_ip_agent._get_whois_record",
+        return_value={"network": {"cidr": "172.64.0.0/13"}, "objects": {}},
+    )
+    test_agent.set_add("agent_whois_ip_asset", "172.64.148.10")
+
+    test_agent.process(_dns_record_message("172.64.148.10", "172.64.148.20"))
+
+    assert whois_lookup_mock.call_count == 1
+    assert whois_lookup_mock.call_args.args[0] == "172.64.148.20"
+    assert len(agent_mock) == 1
+    assert agent_mock[0].data["host"] == "172.64.148.20"
+
+
+def testAgentWhoisIP_whenReuseOnAndStoredRecordIsCorrupt_queriesRdap(
+    whois_ip_agent_with_rdap_reuse: whois_ip_agent.WhoisIPAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    redis_set_mock: mock.MagicMock,
+    asn_lookup_mock: mock.MagicMock,
+    rdap_lookup_mock: mock.MagicMock,
+) -> None:
+    """A stored record that cannot be decoded is ignored and replaced by a fresh query."""
+    agent_persist_mock["agent_whois_ip_rdap:172.64.148.0/24"] = b"{not json"
+
+    whois_ip_agent_with_rdap_reuse.process(_dns_record_message("172.64.148.10"))
+
+    assert rdap_lookup_mock.call_count == 1
+    assert redis_set_mock.call_count == 1
+    assert len(agent_mock) == 1
+    assert agent_mock[0].data["network"]["cidr"] == "172.64.0.0/13"
