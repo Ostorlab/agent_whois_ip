@@ -3,12 +3,14 @@
 import json
 import pathlib
 from typing import Any
+from unittest import mock
 
 import pytest
 from ostorlab.agent import definitions as agent_definitions
 from ostorlab.agent.message import message
 from ostorlab.runtimes import definitions as runtime_definitions
 from ostorlab.utils import definitions
+from pytest_mock import plugin
 
 from agent import whois_ip_agent
 
@@ -109,6 +111,131 @@ def whois_ip_agent_with_scope_arg(
             healthcheck_port=0,
         )
         return whois_ip_agent.WhoisIPAgent(definition, settings)
+
+
+@pytest.fixture
+def whois_ip_agent_with_rdap_reuse(
+    agent_persist_mock: dict[str | bytes, str | bytes],
+) -> whois_ip_agent.WhoisIPAgent:
+    """WhoisIP Agent fixture that reuses RDAP records within a /24 (/48)."""
+    with (pathlib.Path(__file__).parent.parent / "ostorlab.yaml").open() as yaml_o:
+        definition = agent_definitions.AgentDefinition.from_yaml(yaml_o)
+        settings = runtime_definitions.AgentSettings(
+            key="agent/ostorlab/whois_ip",
+            bus_url="NA",
+            bus_exchange_topic="NA",
+            redis_url="redis://redis",
+            args=[
+                definitions.Arg(
+                    name="reuse_rdap_record_within_network",
+                    type="boolean",
+                    value=json.dumps(True).encode(),
+                ),
+            ],
+            healthcheck_port=0,
+        )
+        return whois_ip_agent.WhoisIPAgent(definition, settings)
+
+
+@pytest.fixture
+def redis_set_mock(
+    whois_ip_agent_with_rdap_reuse: whois_ip_agent.WhoisIPAgent,
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    mocker: plugin.MockerFixture,
+) -> mock.MagicMock:
+    """Mocks the Redis SET of the agent to write in the persist mock storage."""
+
+    def _set(key: str, value: str, ex: int) -> bool:
+        agent_persist_mock[key] = value.encode()
+        return True
+
+    return mocker.patch.object(
+        whois_ip_agent_with_rdap_reuse._redis_client, "set", side_effect=_set
+    )
+
+
+@pytest.fixture
+def asn_lookup_mock(mocker: plugin.MockerFixture) -> mock.MagicMock:
+    """Mocks the ASN lookup, the asn_cidr is the /32 (/128) of the IP to tell IPs apart."""
+
+    def _get_asn_record(host: str) -> dict[str, Any]:
+        return {
+            "asn": "13335",
+            "asn_cidr": f"{host}/32" if ":" not in host else f"{host}/128",
+            "asn_country_code": "US",
+            "asn_date": "2010-07-14",
+            "asn_description": "CLOUDFLARENET, US",
+            "asn_registry": "arin",
+        }
+
+    return mocker.patch(
+        "agent.whois_ip_agent._get_asn_record", side_effect=_get_asn_record
+    )
+
+
+def _rdap_record(cidr: str, start_address: str, end_address: str) -> dict[str, Any]:
+    return {
+        "query": start_address,
+        "entities": ["CLOUD14"],
+        "network": {
+            "cidr": cidr,
+            "handle": f"NET-{cidr}",
+            "name": "CLOUDFLARENET",
+            "parent_handle": "NET-172-0-0-0-0",
+            "start_address": start_address,
+            "end_address": end_address,
+            "country": None,
+            "remarks": None,
+        },
+        "objects": {
+            "CLOUD14": {
+                "handle": "CLOUD14",
+                "roles": ["registrant"],
+                "contact": {
+                    "name": "Cloudflare, Inc.",
+                    "kind": "org",
+                    "address": [
+                        {
+                            "type": None,
+                            "value": "101 Townsend Street\nSan Francisco\nCA\n94107\nUnited States",
+                        }
+                    ],
+                    "phone": None,
+                    "email": None,
+                },
+                "events": None,
+            }
+        },
+    }
+
+
+@pytest.fixture
+def rdap_lookup_mock(mocker: plugin.MockerFixture) -> mock.MagicMock:
+    """Mocks the RDAP query with a /13 registry network."""
+    return mocker.patch(
+        "agent.whois_ip_agent._get_rdap_record",
+        return_value=_rdap_record("172.64.0.0/13", "172.64.0.0", "172.71.255.255"),
+    )
+
+
+@pytest.fixture
+def rdap_lookup_mock_sub_block(mocker: plugin.MockerFixture) -> mock.MagicMock:
+    """Mocks the RDAP query with a /29 registry network reassigned to a customer."""
+    return mocker.patch(
+        "agent.whois_ip_agent._get_rdap_record",
+        return_value=_rdap_record("203.0.113.8/29", "203.0.113.8", "203.0.113.15"),
+    )
+
+
+@pytest.fixture
+def rdap_lookup_mock_ipv6(mocker: plugin.MockerFixture) -> mock.MagicMock:
+    """Mocks the RDAP query with a /32 IPv6 registry network."""
+    return mocker.patch(
+        "agent.whois_ip_agent._get_rdap_record",
+        return_value=_rdap_record(
+            "2606:4700::/32", "2606:4700::", "2606:4700:ffff:ffff:ffff:ffff:ffff:ffff"
+        ),
+    )
 
 
 @pytest.fixture()
