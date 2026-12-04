@@ -562,6 +562,49 @@ def testAgentWhoisIP_whenReuseOnAndSameNetworkButOtherRoutedPrefix_queriesRdap(
     assert agent_mock[1].data["asn_cidr"] == "172.64.148.16/29"
 
 
+def testAgentWhoisIP_whenEntityHasNoContact_storesEmptyContact() -> None:
+    """An entity without contact is stored with an empty contact."""
+    stored_record = whois_ip_agent._prepare_stored_rdap_record(
+        {
+            "network": {"cidr": "172.64.0.0/13"},
+            "objects": {"NOC": {"handle": "NOC", "contact": None}},
+        },
+        "172.64.144.0/20",
+    )
+
+    assert stored_record["objects"] == {"NOC": {"handle": "NOC", "contact": {}}}
+
+
+def testAgentWhoisIP_whenReuseOnAndStoredEntityContactIsNone_reusesRecordWithoutCrash(
+    whois_ip_agent_with_rdap_reuse: whois_ip_agent.WhoisIPAgent,
+    agent_mock: list[message.Message],
+    agent_persist_mock: dict[str | bytes, str | bytes],
+    redis_set_mock: mock.MagicMock,
+    asn_lookup_mock: mock.MagicMock,
+    rdap_lookup_mock: mock.MagicMock,
+) -> None:
+    """Stored entities with a None or empty contact are reused without crashing."""
+    agent_persist_mock["agent_whois_ip_rdap:172.64.148.0/24"] = json.dumps(
+        {
+            "asn_cidr": "172.64.144.0/20",
+            "network": {"cidr": "172.64.0.0/13"},
+            "objects": {
+                "NOC": {"handle": "NOC", "contact": None},
+                "ABUSE": {"handle": "ABUSE", "contact": {}},
+            },
+        }
+    ).encode()
+
+    whois_ip_agent_with_rdap_reuse.process(_dns_record_message("172.64.148.10"))
+
+    assert rdap_lookup_mock.call_count == 0
+    assert len(agent_mock) == 1
+    assert [entity["name"] for entity in agent_mock[0].data["entities"]] == [
+        "NOC",
+        "ABUSE",
+    ]
+
+
 def testAgentWhoisIP_whenReuseOnAndStoredRecordHasNoRoutedPrefix_queriesRdap(
     whois_ip_agent_with_rdap_reuse: whois_ip_agent.WhoisIPAgent,
     agent_mock: list[message.Message],

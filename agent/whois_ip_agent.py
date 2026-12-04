@@ -125,9 +125,13 @@ def _prepare_stored_rdap_record(
     objects = {}
     for handle, entity in rdap_record.get("objects", {}).items():
         contact = entity.get("contact")
-        if contact is not None:
-            contact = {field: contact.get(field) for field in STORED_CONTACT_FIELDS}
-        objects[handle] = {"handle": entity.get("handle"), "contact": contact}
+        if contact is None:
+            stored_contact = {}
+        else:
+            stored_contact = {
+                field: contact.get(field) for field in STORED_CONTACT_FIELDS
+            }
+        objects[handle] = {"handle": entity.get("handle"), "contact": stored_contact}
     return {
         "asn_cidr": asn_cidr,
         "network": {field: network.get(field) for field in STORED_NETWORK_FIELDS},
@@ -350,6 +354,13 @@ class WhoisIPAgent(agent.Agent, persist_mixin.AgentPersistMixin):
         ):
             logger.warning("stored RDAP record %s has an unexpected format", key)
             return None
+        for entity in rdap_record["objects"].values():
+            if isinstance(entity, dict) is False:
+                logger.warning("stored RDAP record %s has an unexpected format", key)
+                return None
+            # The whois message reads the contact fields from a dict.
+            if entity.get("contact") is None:
+                entity["contact"] = {}
         return cast(dict[str, Any], rdap_record)
 
     def _emit_whois_message(self, whois_message: dict[str, Any]) -> None:
