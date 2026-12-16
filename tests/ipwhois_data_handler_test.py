@@ -57,3 +57,34 @@ def testPrepareWhoisMessageData_whenEntityHasContact_emitsContactFields() -> Non
         "kind": "org",
         "address": "1600 Amphitheatre CA",
     }
+
+
+def testPrepareWhoisMessageData_whenAddressHasEntryWithoutValue_skipsThatEntry() -> (
+    None
+):
+    """Address entries lacking a value are left out of the joined address."""
+    ip = ipaddress.ip_address("8.8.8.8")
+    record = {
+        "objects": {
+            "X": {
+                "handle": "X",
+                "contact": {
+                    "address": [{"value": "CA"}, {"value": None}, {"type": "work"}],
+                },
+            }
+        }
+    }
+
+    message = ipwhois_data_handler.prepare_whois_message_data(ip, record)
+
+    assert message["entities"][0]["contact"]["address"] == "CA"
+
+
+def testPrepareWhoisMessageData_whenAddressListIsEmpty_emitsNoneAddress() -> None:
+    """An empty address list is treated like a missing address."""
+    ip = ipaddress.ip_address("8.8.8.8")
+    record = {"objects": {"X": {"handle": "X", "contact": {"address": []}}}}
+
+    message = ipwhois_data_handler.prepare_whois_message_data(ip, record)
+
+    assert message["entities"][0]["contact"]["address"] is None

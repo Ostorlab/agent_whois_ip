@@ -68,12 +68,15 @@ def _get_entity_address(e: dict[str, Any]) -> str | None:
         e: RDAP entity record.
 
     Returns:
-        The joined address, or None when the contact or its address list is missing.
+        The joined address, or None when the contact, its address list or every address value is missing.
     """
     addresses = (e.get("contact") or {}).get("address")
-    if addresses is None:
+    if addresses is None or len(addresses) == 0:
         return None
-    return " ".join(a.get("value") for a in addresses)
+    values = [v for a in addresses if (v := a.get("value")) is not None]
+    if len(values) == 0:
+        return None
+    return " ".join(values)
 
 
 def get_ips_from_dns_record_message(
