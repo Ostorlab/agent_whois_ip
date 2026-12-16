@@ -68,9 +68,9 @@ def _get_entity_address(e: dict[str, Any]) -> str | None:
         e: RDAP entity record.
 
     Returns:
-        The joined address, or None when the contact has no address list.
+        The joined address, or None when the contact or its address list is missing.
     """
-    addresses = (e.get("contact") or {}).get("address", [])
+    addresses = (e.get("contact") or {}).get("address")
     if addresses is None:
         return None
     return " ".join(a.get("value") for a in addresses)
