@@ -36,8 +36,8 @@ def prepare_whois_message_data(
             {
                 "name": e.get("handle"),
                 "contact": {
-                    "name": e.get("contact", {}).get("name"),
-                    "kind": e.get("contact", {}).get("kind"),
+                    "name": (e.get("contact") or {}).get("name"),
+                    "kind": (e.get("contact") or {}).get("kind"),
                     "address": _get_entity_address(e),
                 },
             }
@@ -62,7 +62,15 @@ def prepare_whois_message_data(
 
 
 def _get_entity_address(e: dict[str, Any]) -> str | None:
-    addresses = e.get("contact", {}).get("address", [])
+    """Joins the address values of an RDAP entity contact.
+
+    Args:
+        e: RDAP entity record.
+
+    Returns:
+        The joined address, or None when the contact has no address list.
+    """
+    addresses = (e.get("contact") or {}).get("address", [])
     if addresses is None:
         return None
     return " ".join(a.get("value") for a in addresses)
