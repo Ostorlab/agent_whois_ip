@@ -36,8 +36,8 @@ def prepare_whois_message_data(
             {
                 "name": e.get("handle"),
                 "contact": {
-                    "name": e.get("contact", {}).get("name"),
-                    "kind": e.get("contact", {}).get("kind"),
+                    "name": (e.get("contact") or {}).get("name"),
+                    "kind": (e.get("contact") or {}).get("kind"),
                     "address": _get_entity_address(e),
                 },
             }
@@ -62,10 +62,21 @@ def prepare_whois_message_data(
 
 
 def _get_entity_address(e: dict[str, Any]) -> str | None:
-    addresses = e.get("contact", {}).get("address", [])
-    if addresses is None:
+    """Joins the address values of an RDAP entity contact.
+
+    Args:
+        e: RDAP entity record.
+
+    Returns:
+        The joined address, or None when the contact, its address list or every address value is missing.
+    """
+    addresses = (e.get("contact") or {}).get("address")
+    if addresses is None or len(addresses) == 0:
         return None
-    return " ".join(a.get("value") for a in addresses)
+    values = [v for a in addresses if (v := a.get("value")) is not None]
+    if len(values) == 0:
+        return None
+    return " ".join(values)
 
 
 def get_ips_from_dns_record_message(
