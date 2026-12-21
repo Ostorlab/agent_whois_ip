@@ -197,7 +197,7 @@ def _resolve_country_code(country_name: str) -> str | None:
     except LookupError:
         legacy_country_code = LEGACY_COUNTRY_CODES.get(country_name.upper())
         if legacy_country_code is None:
-            logger.info("unknown country %s", country_name)
+            logger.debug("unknown country %s", country_name)
         return legacy_country_code
     country_code: str = country.alpha_2
     return country_code

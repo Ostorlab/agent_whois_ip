@@ -1,5 +1,6 @@
 """Unittests for the whois of an ASN."""
 
+import logging
 from typing import Any
 from unittest import mock
 
@@ -334,6 +335,20 @@ def testPrepareAsnWhoisMessageData_whenNoEntityAddressResolves_skipsCountryCode(
     data = asn_whois_data_handler.prepare_asn_whois_message_data("64500", record)
 
     assert "country_code" not in data
+
+
+def testPrepareAsnWhoisMessageData_whenContactAddressIsUnknown_logsNothingAtInfo(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    record = _registrant_record("Example Org", "org", "Somewhere\nAtlantis")
+    record["entities"].append(
+        _contact_entity(["technical"], "Jane Doe, 1 Main Street", ["", "", "", "JHB"])
+    )
+    caplog.set_level(logging.INFO, logger=asn_whois_data_handler.logger.name)
+
+    asn_whois_data_handler.prepare_asn_whois_message_data("64500", record)
+
+    assert [r for r in caplog.records if r.levelno >= logging.INFO] == []
 
 
 def testPrepareAsnWhoisMessageData_whenCountryIsPadded_setsStrippedCountryCode() -> (
