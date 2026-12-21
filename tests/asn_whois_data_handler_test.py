@@ -250,7 +250,7 @@ def testPrepareAsnWhoisMessageData_whenCountryIsEmpty_setsCountryCodeFromRegistr
 def testPrepareAsnWhoisMessageData_whenCountryIsBlankAndNoAddress_skipsCountryCode(
     country: str | None,
 ) -> None:
-    record = {"name": "EXAMPLE", "country": country, "entities": []}
+    record: dict[str, Any] = {"name": "EXAMPLE", "country": country, "entities": []}
 
     data = asn_whois_data_handler.prepare_asn_whois_message_data("64500", record)
 
