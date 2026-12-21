@@ -169,7 +169,8 @@ def _vcard_country_code(properties: list[Any]) -> str | None:
     """Country code of the vCard addresses.
 
     The country is the last line of the `label`, e.g. `United States` or `NETHERLANDS`, or
-    else the last element of the structured address.
+    else the country component of the structured address, index 6 of its 7 components per
+    RFC 6350. A structured address of another length has no reliable country.
     """
     for field in properties:
         if len(field) < 2 or field[0] != "adr" or isinstance(field[1], dict) is False:
@@ -178,8 +179,8 @@ def _vcard_country_code(properties: list[Any]) -> str | None:
         label = field[1].get("label")
         if isinstance(label, str) and label.strip() != "":
             candidates.append(label.strip().splitlines()[-1])
-        if len(field) > 3 and isinstance(field[3], list) and len(field[3]) > 0:
-            candidates.append(field[3][-1])
+        if len(field) > 3 and isinstance(field[3], list) and len(field[3]) == 7:
+            candidates.append(field[3][6])
         for candidate in candidates:
             if isinstance(candidate, str) is False or candidate.strip() == "":
                 continue

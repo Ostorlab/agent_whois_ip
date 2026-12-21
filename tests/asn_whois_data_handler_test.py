@@ -261,7 +261,8 @@ def testPrepareAsnWhoisMessageData_whenCountryIsBlankAndNoAddress_skipsCountryCo
     ("label", "structured", "expected"),
     [
         (None, ["", "", "", "", "", "", "South Africa"], "ZA"),
-        ("Somewhere\nAtlantis", ["", "", "", "NL"], "NL"),
+        ("Somewhere\nAtlantis", ["", "", "", "", "", "", "NL"], "NL"),
+        ("Somewhere\nAtlantis", ["", "", "Street", "City", "CA"], None),
         ("Somewhere\nAtlantis", "not a list", None),
     ],
 )
