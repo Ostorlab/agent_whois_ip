@@ -457,3 +457,77 @@ def apnic_rdap_record() -> dict[str, Any]:
             }
         ],
     }
+
+
+def _afrinic_contact_entity(
+    handle: str, roles: list[str], address_label: str
+) -> dict[str, Any]:
+    """AFRINIC contact entity with a free-form address label."""
+    return {
+        "roles": roles,
+        "vcardArray": [
+            "vcard",
+            [
+                ["version", {}, "text", "4.0"],
+                ["fn", {}, "text", handle],
+                ["adr", {"label": address_label}, "text", ["", "", "", "", "", "", ""]],
+            ],
+        ],
+    }
+
+
+@pytest.fixture
+def afrinic_rdap_record() -> dict[str, Any]:
+    """RDAP autnum record of AS3741, from AFRINIC, trimmed.
+
+    It has no `country` and the registrant address has no country: the country is only
+    written in the address of the first administrative and technical contact.
+    """
+    return {
+        "objectClassName": "autnum",
+        "handle": "AS3741",
+        "name": "IZ-ADMIN-ZA",
+        "port43": "whois.afrinic.net",
+        "events": [
+            {"eventAction": "registration", "eventDate": "1994-05-31T00:00:00Z"},
+            {"eventAction": "last changed", "eventDate": "2022-10-04T09:12:41Z"},
+        ],
+        "links": [{"rel": "self", "href": "https://rdap.afrinic.net/rdap/autnum/3741"}],
+        "entities": [
+            _afrinic_contact_entity(
+                "EK43-AFRINIC",
+                ["administrative", "technical"],
+                "The Campus,\n57 Sloane St,\nBryanston\nJohannesburg\nSouth Africa",
+            ),
+            {
+                "roles": ["registrant"],
+                "vcardArray": [
+                    "vcard",
+                    [
+                        ["version", {}, "text", "4.0"],
+                        ["fn", {}, "text", "Dimension Data"],
+                        [
+                            "adr",
+                            {
+                                "label": "The Campus,\n57 Sloane St,\nBryanston\nJohannesburg 2021"
+                            },
+                            "text",
+                            [
+                                "The Campus,",
+                                "57 Sloane St,",
+                                "Bryanston",
+                                "Johannesburg 2021",
+                                "",
+                                "",
+                                "",
+                            ],
+                        ],
+                        ["kind", {}, "text", "org"],
+                    ],
+                ],
+            },
+            _afrinic_contact_entity(
+                "AB1-AFRINIC", ["administrative", "technical"], "Example Street\nAfrica"
+            ),
+        ],
+    }

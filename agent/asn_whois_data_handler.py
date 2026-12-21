@@ -83,9 +83,7 @@ def prepare_asn_whois_message_data(asn: str, record: dict[str, Any]) -> dict[str
     org = _registrant_name(record)
     if org is not None:
         whois_message["org"] = org
-    country_code = record.get("country")
-    if country_code is None:
-        country_code = _registrant_country_code(record)
+    country_code = _country_code(record)
     if country_code is not None:
         whois_message["country_code"] = country_code
     events = {
@@ -132,30 +130,63 @@ def _registrant_name(record: dict[str, Any]) -> str | None:
     return None
 
 
-def _registrant_country_code(record: dict[str, Any]) -> str | None:
-    """Country code of the registrant, from the last line of its vCard address.
+def _country_code(record: dict[str, Any]) -> str | None:
+    """Country code of the ASN, from the first source of the record that has one.
 
-    ARIN and RIPE records have no `country`: the country is only written at the end of the
-    registrant address label, e.g. `United States` or `NETHERLANDS`.
+    Sources, in order: the top-level `country`, the registrant address, then the address of
+    the other entities. ARIN and RIPE records have no `country`, and AFRINIC registrants
+    may have no country in their address while a contact has one.
     """
-    for field in _registrant_vcard(record):
+    country = record.get("country")
+    if isinstance(country, str) and country.strip() != "":
+        return country
+    vcards = [_registrant_vcard(record)]
+    for entity in _list_field(record, "entities"):
+        vcard = _list_field(entity, "vcardArray")
+        if len(vcard) >= 2 and vcard[1] is not None:
+            vcards.append(vcard[1])
+    for properties in vcards:
+        country_code = _vcard_country_code(properties)
+        if country_code is not None:
+            return country_code
+    return None
+
+
+def _vcard_country_code(properties: list[Any]) -> str | None:
+    """Country code of the vCard addresses.
+
+    The country is the last line of the `label`, e.g. `United States` or `NETHERLANDS`, or
+    else the last element of the structured address.
+    """
+    for field in properties:
         if len(field) < 2 or field[0] != "adr" or isinstance(field[1], dict) is False:
             continue
+        candidates = []
         label = field[1].get("label")
-        if isinstance(label, str) is False or label.strip() == "":
-            continue
-        country_name = label.strip().splitlines()[-1].strip()
-        try:
-            country: Any = pycountry.countries.lookup(country_name)
-        except LookupError:
-            legacy_country_code = LEGACY_COUNTRY_CODES.get(country_name.upper())
-            if legacy_country_code is not None:
-                return legacy_country_code
-            logger.info("unknown registrant country %s", country_name)
-            return None
-        country_code: str = country.alpha_2
-        return country_code
+        if isinstance(label, str) and label.strip() != "":
+            candidates.append(label.strip().splitlines()[-1])
+        if len(field) > 3 and isinstance(field[3], list) and len(field[3]) > 0:
+            candidates.append(field[3][-1])
+        for candidate in candidates:
+            if isinstance(candidate, str) is False or candidate.strip() == "":
+                continue
+            country_code = _resolve_country_code(candidate.strip())
+            if country_code is not None:
+                return country_code
     return None
+
+
+def _resolve_country_code(country_name: str) -> str | None:
+    """ISO alpha-2 code of a country name or code, None when it is unknown."""
+    try:
+        country: Any = pycountry.countries.lookup(country_name)
+    except LookupError:
+        legacy_country_code = LEGACY_COUNTRY_CODES.get(country_name.upper())
+        if legacy_country_code is None:
+            logger.info("unknown country %s", country_name)
+        return legacy_country_code
+    country_code: str = country.alpha_2
+    return country_code
 
 
 def _registrant_vcard(record: dict[str, Any]) -> list[Any]:
