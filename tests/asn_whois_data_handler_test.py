@@ -333,3 +333,25 @@ def testPrepareAsnWhoisMessageData_whenNoEntityAddressResolves_skipsCountryCode(
     data = asn_whois_data_handler.prepare_asn_whois_message_data("64500", record)
 
     assert "country_code" not in data
+
+
+def testPrepareAsnWhoisMessageData_whenCountryIsPadded_setsStrippedCountryCode() -> (
+    None
+):
+    record: dict[str, Any] = {"name": "EXAMPLE", "country": " CN ", "entities": []}
+
+    data = asn_whois_data_handler.prepare_asn_whois_message_data("64500", record)
+
+    assert data["country_code"] == "CN"
+
+
+def testPrepareAsnWhoisMessageData_whenRegistrantAddressIsUnknown_looksItUpOnce(
+    mocker: plugin.MockerFixture,
+) -> None:
+    record = _registrant_record("Example Org", "org", "Somewhere\nAtlantis")
+    lookup = mocker.patch("pycountry.countries.lookup", side_effect=LookupError)
+
+    data = asn_whois_data_handler.prepare_asn_whois_message_data("64500", record)
+
+    assert "country_code" not in data
+    lookup.assert_called_once_with("Atlantis")

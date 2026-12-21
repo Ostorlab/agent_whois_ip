@@ -139,11 +139,16 @@ def _country_code(record: dict[str, Any]) -> str | None:
     """
     country = record.get("country")
     if isinstance(country, str) and country.strip() != "":
-        return country
-    vcards = [_registrant_vcard(record)]
+        return country.strip()
+    registrant_vcard = _registrant_vcard(record)
+    vcards = [registrant_vcard]
     for entity in _list_field(record, "entities"):
         vcard = _list_field(entity, "vcardArray")
-        if len(vcard) >= 2 and vcard[1] is not None:
+        if (
+            len(vcard) >= 2
+            and vcard[1] is not None
+            and vcard[1] is not registrant_vcard
+        ):
             vcards.append(vcard[1])
     for properties in vcards:
         country_code = _vcard_country_code(properties)
