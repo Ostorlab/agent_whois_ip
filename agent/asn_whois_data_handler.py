@@ -14,6 +14,7 @@ RDAP_AUTNUM_URL = "https://rdap.org/autnum/{asn}"
 REQUEST_TIMEOUT = 30
 MAX_RETRY_ATTEMPTS = 2
 WAIT_BETWEEN_RETRY = 3
+EPOCH_DATE = "1970-01-01"
 # Same registry names as the IP whois messages (ipwhois `asn_registry`), keyed by the
 # domain of the RDAP server that answered. registro.br is the Brazilian registry under LACNIC.
 REGISTRIES = {
@@ -92,8 +93,15 @@ def prepare_asn_whois_message_data(asn: str, record: dict[str, Any]) -> dict[str
         event.get("eventAction"): event.get("eventDate")
         for event in _list_field(record, "events")
     }
-    if events.get("registration") is not None:
-        whois_message["allocated_date"] = events["registration"][:10]
+    registration_date = events.get("registration")
+    if registration_date is not None:
+        registration_date = registration_date.strip()
+        # RIPE writes the Unix epoch when the registration date is unknown.
+        if (
+            registration_date != ""
+            and registration_date.startswith(EPOCH_DATE) is False
+        ):
+            whois_message["allocated_date"] = registration_date[:10]
     if events.get("last changed") is not None:
         whois_message["updated_date"] = events["last changed"][:10]
     rdap_url = next(

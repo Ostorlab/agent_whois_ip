@@ -3,6 +3,7 @@
 from typing import Any
 from unittest import mock
 
+import pytest
 from pytest_mock import plugin
 
 from agent import asn_whois_data_handler
@@ -193,3 +194,59 @@ def testPrepareAsnWhoisMessageData_whenNoRegistrantHasAddress_setsFirstRegistran
 
     assert data["org"] == "Example Org"
     assert "country_code" not in data
+
+
+@pytest.mark.parametrize("registration_date", ["1970-01-01T00:00:00Z", "1970-01-01"])
+def testPrepareAsnWhoisMessageData_whenRegistrationDateIsEpoch_skipsAllocatedDate(
+    registration_date: str,
+) -> None:
+    record = {
+        "name": "RIPE-EXAMPLE",
+        "events": [
+            {"eventAction": "registration", "eventDate": registration_date},
+            {"eventAction": "last changed", "eventDate": "2026-05-12T11:18:02Z"},
+        ],
+        "links": [{"rel": "self", "href": "https://rdap.db.ripe.net/autnum/8966"}],
+    }
+
+    data = asn_whois_data_handler.prepare_asn_whois_message_data("8966", record)
+
+    assert "allocated_date" not in data
+    assert data["updated_date"] == "2026-05-12"
+    assert data["name"] == "RIPE-EXAMPLE"
+    assert data["registry"] == "ripencc"
+    assert data["rdap_url"] == "https://rdap.db.ripe.net/autnum/8966"
+
+
+@pytest.mark.parametrize("registration_date", ["", "   "])
+def testPrepareAsnWhoisMessageData_whenRegistrationDateIsEmpty_skipsAllocatedDate(
+    registration_date: str,
+) -> None:
+    record = {
+        "name": "EXAMPLE",
+        "events": [{"eventAction": "registration", "eventDate": registration_date}],
+    }
+
+    data = asn_whois_data_handler.prepare_asn_whois_message_data("64500", record)
+
+    assert "allocated_date" not in data
+
+
+@pytest.mark.parametrize(
+    ("registration_date", "expected_date"),
+    [
+        ("2010-07-14T18:35:57-04:00", "2010-07-14"),
+        ("1970-01-02T00:00:00Z", "1970-01-02"),
+    ],
+)
+def testPrepareAsnWhoisMessageData_whenRegistrationDateIsSet_keepsAllocatedDate(
+    registration_date: str, expected_date: str
+) -> None:
+    record = {
+        "name": "EXAMPLE",
+        "events": [{"eventAction": "registration", "eventDate": registration_date}],
+    }
+
+    data = asn_whois_data_handler.prepare_asn_whois_message_data("64500", record)
+
+    assert data["allocated_date"] == expected_date
