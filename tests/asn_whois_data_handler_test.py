@@ -197,10 +197,10 @@ def testPrepareAsnWhoisMessageData_whenNoRegistrantHasAddress_setsFirstRegistran
     assert "country_code" not in data
 
 
-def _contact_entity(
+def _addressed_entity(
     roles: list[str], label: str | None, structured: Any
 ) -> dict[str, Any]:
-    """Non-registrant entity with one address."""
+    """Entity with the given roles and one address."""
     properties = {} if label is None else {"label": label}
     return {
         "roles": roles,
@@ -215,7 +215,7 @@ def _contact_entity(
     }
 
 
-def testPrepareAsnWhoisMessageData_whenRegistrantHasNoCountry_setsCountryCodeFromContactEntity(
+def testPrepareAsnWhoisMessageData_whenOnlyContactsHaveACountry_skipsCountryCode(
     afrinic_rdap_record: dict[str, Any],
 ) -> None:
     data = asn_whois_data_handler.prepare_asn_whois_message_data(
@@ -226,7 +226,6 @@ def testPrepareAsnWhoisMessageData_whenRegistrantHasNoCountry_setsCountryCodeFro
         "asn": "3741",
         "name": "IZ-ADMIN-ZA",
         "org": "Dimension Data",
-        "country_code": "ZA",
         "allocated_date": "1994-05-31",
         "updated_date": "2022-10-04",
         "rdap_url": "https://rdap.afrinic.net/rdap/autnum/3741",
@@ -272,83 +271,12 @@ def testPrepareAsnWhoisMessageData_whenLabelHasNoCountry_usesStructuredAddress(
 ) -> None:
     record: dict[str, Any] = {
         "name": "EXAMPLE",
-        "entities": [_contact_entity(["registrant"], label, structured)],
+        "entities": [_addressed_entity(["registrant"], label, structured)],
     }
 
     data = asn_whois_data_handler.prepare_asn_whois_message_data("64500", record)
 
     assert data.get("country_code") == expected
-
-
-def testPrepareAsnWhoisMessageData_whenAbuseEntityHasLegacyCountry_setsCountryCode() -> (
-    None
-):
-    record = _registrant_record("Example Org", "org", "Somewhere\nAtlantis")
-    record["entities"].append(
-        _contact_entity(["abuse"], "Example Street\nMbabane\nSWAZILAND", [])
-    )
-
-    data = asn_whois_data_handler.prepare_asn_whois_message_data("64500", record)
-
-    assert data["country_code"] == "SZ"
-
-
-def testPrepareAsnWhoisMessageData_whenRegistrantAndContactHaveCountry_keepsRegistrantCountry() -> (
-    None
-):
-    record = _registrant_record(
-        "Example Org", "org", "Stationsplein 11\nAmsterdam\nNETHERLANDS"
-    )
-    record["entities"].insert(
-        0, _contact_entity(["technical"], "Example Street\nSouth Africa", [])
-    )
-
-    data = asn_whois_data_handler.prepare_asn_whois_message_data("64500", record)
-
-    assert data["country_code"] == "NL"
-
-
-def testPrepareAsnWhoisMessageData_whenCountryAndContactHaveCountry_keepsCountry() -> (
-    None
-):
-    record = {
-        "name": "EXAMPLE",
-        "country": "NL",
-        "entities": [
-            _contact_entity(["technical"], "Example Street\nSouth Africa", [])
-        ],
-    }
-
-    data = asn_whois_data_handler.prepare_asn_whois_message_data("64500", record)
-
-    assert data["country_code"] == "NL"
-
-
-def testPrepareAsnWhoisMessageData_whenNoEntityAddressResolves_skipsCountryCode() -> (
-    None
-):
-    record = _registrant_record("Example Org", "org", "Somewhere\nAtlantis")
-    record["entities"].append(
-        _contact_entity(["technical"], "Example Street\nAfrica", ["", "", "", "JHB"])
-    )
-
-    data = asn_whois_data_handler.prepare_asn_whois_message_data("64500", record)
-
-    assert "country_code" not in data
-
-
-def testPrepareAsnWhoisMessageData_whenContactAddressIsUnknown_logsNothingAtInfo(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    record = _registrant_record("Example Org", "org", "Somewhere\nAtlantis")
-    record["entities"].append(
-        _contact_entity(["technical"], "Jane Doe, 1 Main Street", ["", "", "", "JHB"])
-    )
-    caplog.set_level(logging.INFO, logger=asn_whois_data_handler.logger.name)
-
-    asn_whois_data_handler.prepare_asn_whois_message_data("64500", record)
-
-    assert [r for r in caplog.records if r.levelno >= logging.INFO] == []
 
 
 def testPrepareAsnWhoisMessageData_whenCountryIsPadded_setsStrippedCountryCode() -> (
@@ -427,3 +355,14 @@ def testPrepareAsnWhoisMessageData_whenRegistrationDateIsSet_keepsAllocatedDate(
     data = asn_whois_data_handler.prepare_asn_whois_message_data("64500", record)
 
     assert data["allocated_date"] == expected_date
+
+
+def testPrepareAsnWhoisMessageData_whenRegistrantAddressIsUnknown_logsNothingAtInfo(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    record = _registrant_record("Example Org", "org", "Somewhere\nAtlantis")
+    caplog.set_level(logging.INFO, logger=asn_whois_data_handler.logger.name)
+
+    asn_whois_data_handler.prepare_asn_whois_message_data("64500", record)
+
+    assert [r for r in caplog.records if r.levelno >= logging.INFO] == []

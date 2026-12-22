@@ -139,30 +139,16 @@ def _registrant_name(record: dict[str, Any]) -> str | None:
 
 
 def _country_code(record: dict[str, Any]) -> str | None:
-    """Country code of the ASN, from the first source of the record that has one.
+    """Country code of the ASN: the top-level `country`, else the registrant address.
 
-    Sources, in order: the top-level `country`, the registrant address, then the address of
-    the other entities. ARIN and RIPE records have no `country`, and AFRINIC registrants
-    may have no country in their address while a contact has one.
+    ARIN and RIPE records have no `country`. The addresses of the other entities are not
+    used: a contact can live in another country than the holder, e.g. AS37100 is registered
+    in Mauritius with a contact in Tanzania.
     """
     country = record.get("country")
     if isinstance(country, str) and country.strip() != "":
         return country.strip()
-    registrant_vcard = _registrant_vcard(record)
-    vcards = [registrant_vcard]
-    for entity in _list_field(record, "entities"):
-        vcard = _list_field(entity, "vcardArray")
-        if (
-            len(vcard) >= 2
-            and vcard[1] is not None
-            and vcard[1] is not registrant_vcard
-        ):
-            vcards.append(vcard[1])
-    for properties in vcards:
-        country_code = _vcard_country_code(properties)
-        if country_code is not None:
-            return country_code
-    return None
+    return _vcard_country_code(_registrant_vcard(record))
 
 
 def _vcard_country_code(properties: list[Any]) -> str | None:
