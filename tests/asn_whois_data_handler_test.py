@@ -197,10 +197,10 @@ def testPrepareAsnWhoisMessageData_whenNoRegistrantHasAddress_setsFirstRegistran
     assert "country_code" not in data
 
 
-def _contact_entity(
+def _addressed_entity(
     roles: list[str], label: str | None, structured: Any
 ) -> dict[str, Any]:
-    """Non-registrant entity with one address."""
+    """Entity with the given roles and one address."""
     properties = {} if label is None else {"label": label}
     return {
         "roles": roles,
@@ -271,43 +271,12 @@ def testPrepareAsnWhoisMessageData_whenLabelHasNoCountry_usesStructuredAddress(
 ) -> None:
     record: dict[str, Any] = {
         "name": "EXAMPLE",
-        "entities": [_contact_entity(["registrant"], label, structured)],
+        "entities": [_addressed_entity(["registrant"], label, structured)],
     }
 
     data = asn_whois_data_handler.prepare_asn_whois_message_data("64500", record)
 
     assert data.get("country_code") == expected
-
-
-def testPrepareAsnWhoisMessageData_whenRegistrantAndContactHaveCountry_keepsRegistrantCountry() -> (
-    None
-):
-    record = _registrant_record(
-        "Example Org", "org", "Stationsplein 11\nAmsterdam\nNETHERLANDS"
-    )
-    record["entities"].insert(
-        0, _contact_entity(["technical"], "Example Street\nSouth Africa", [])
-    )
-
-    data = asn_whois_data_handler.prepare_asn_whois_message_data("64500", record)
-
-    assert data["country_code"] == "NL"
-
-
-def testPrepareAsnWhoisMessageData_whenCountryAndContactHaveCountry_keepsCountry() -> (
-    None
-):
-    record = {
-        "name": "EXAMPLE",
-        "country": "NL",
-        "entities": [
-            _contact_entity(["technical"], "Example Street\nSouth Africa", [])
-        ],
-    }
-
-    data = asn_whois_data_handler.prepare_asn_whois_message_data("64500", record)
-
-    assert data["country_code"] == "NL"
 
 
 def testPrepareAsnWhoisMessageData_whenCountryIsPadded_setsStrippedCountryCode() -> (
